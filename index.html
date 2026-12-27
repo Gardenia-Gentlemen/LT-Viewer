@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>LittleTiles 蓝图预览 v20261227_0545</title>
+<title>LittleTiles 蓝图预览 v20261227_1502</title>
 <style>
 :root{--bg:#0b0e16;--fg:#dfe5f0;--panel:rgba(14,18,28,.92);--ctrl:#1b2233;--bd:#2c3750;--info:#8e9ab3;--hint:#5f6b82}
 html.light{--bg:#f5f7fb;--fg:#1b2333;--panel:rgba(255,255,255,.94);--ctrl:#e9eef7;--bd:#c4cddc;--info:#5b6678;--hint:#8d97a8}
@@ -110,7 +110,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   <input id="search" type="search" placeholder="搜索 / #盒子数 / &gt;尺寸">
   <select id="sortSel" title="排序"><option value="def">默认排序</option><option value="name">按名称</option><option value="boxes">盒子数↓</option><option value="size">尺寸↓</option></select>
   <span id="cnt"></span>
-  <span id="ver">LT-Viewer v20261227_0545</span>
+  <span id="ver">LT-Viewer v20261227_1502</span>
 
   <button id="moreBtn">更多 ▾</button>
   <div id="more">
@@ -589,17 +589,52 @@ function modGrid(c, g) {
   const r = c % g;
   return (r < 0 ? r + g : r) / g;
 }
+function mcGcd(a, b) {
+  a = Math.abs(a); b = Math.abs(b);
+  while (b) { const t = a % b; a = b; b = t; }
+  return a;
+}
+function mcQuantStep(it) {
+  // 盒子坐标最大公约数作为量化步长：树包 1/8 格体素 -> q=8，格子数降 512 倍
+  const boxes = it.st.boxes, ox = it.x0, oy = it.y0, oz = it.z0;
+  let q = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    q = mcGcd(q, b.x0 - ox); q = mcGcd(q, b.x1 - ox);
+    q = mcGcd(q, b.y0 - oy); q = mcGcd(q, b.y1 - oy);
+    q = mcGcd(q, b.z0 - oz); q = mcGcd(q, b.z1 - oz);
+  }
+  if (!q || q < 1) q = 1;
+  if (q > it.g) q = it.g;
+  if (it.g % q !== 0) q = 1;
+  const CAP = 2000000;
+  for (;;) {
+    let cells = 0;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      cells += Math.ceil((b.x1 - b.x0) / q) * Math.ceil((b.y1 - b.y0) / q) * Math.ceil((b.z1 - b.z0) / q);
+      if (cells > CAP) break;
+    }
+    if (cells <= CAP || q >= it.g) break;
+    q *= 2;
+    if (it.g % q !== 0) q = it.g;
+  }
+  return q;
+}
 function mcLightGrid(it) {
-  const g = it.g, voxN = g * g * g;
+  const g = it.g;
+  const q = mcQuantStep(it);
+  const ox = it.x0, oy = it.y0, oz = it.z0;
   const occ = new Set();
   const mat = new Map();
-  const bx0 = Math.floor(it.x0 / g) - 16, bx1 = Math.floor(it.x1 / g) + 16;
-  const by0 = Math.floor(it.y0 / g) - 16, by1 = Math.floor(it.y1 / g) + 16;
-  const bz0 = Math.floor(it.z0 / g) - 16, bz1 = Math.floor(it.z1 / g) + 16;
-  for (const b of it.st.boxes) {
+  for (let bi = 0; bi < it.st.boxes.length; bi++) {
+    const b = it.st.boxes[bi];
     const blv = Math.max(0, Math.min(15, b.lv | 0));
     const e = blv > 0 ? 0 : mcEmitFull(b.b);
-    for (let x = b.x0; x < b.x1; x++) for (let y = b.y0; y < b.y1; y++) for (let z = b.z0; z < b.z1; z++) {
+    const x0 = Math.floor((b.x0 - ox) / q), x1 = Math.max(x0 + 1, Math.ceil((b.x1 - ox) / q));
+    const y0 = Math.floor((b.y0 - oy) / q), y1 = Math.max(y0 + 1, Math.ceil((b.y1 - oy) / q));
+    const z0 = Math.floor((b.z0 - oz) / q), z1 = Math.max(z0 + 1, Math.ceil((b.z1 - oz) / q));
+    for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) {
       const k = x + ',' + y + ',' + z;
       const m = mat.get(k);
       if (!m) mat.set(k, { blk: b.b, col: b.c, e: e, lv: blv, box: b });
@@ -610,105 +645,133 @@ function mcLightGrid(it) {
       occ.add(k);
     }
   }
-  const nx = bx1 - bx0 + 1, ny = by1 - by0 + 1, nz = bz1 - bz0 + 1;
-  const N = nx * ny * nz;
-  const ci = function (bx, by, bz) { return (bx - bx0) + nx * ((bz - bz0) + nz * (by - by0)); };
-  const dec = function (c) {
-    const bx = bx0 + (c % nx);
-    const t = (c - (bx - bx0)) / nx;
-    const bz = bz0 + (t % nz);
-    const by = by0 + ((t - (t % nz)) / nz);
-    return [bx, by, bz];
+  let bx0 = 0, bx1 = 0, by0 = 0, by1 = 0, bz0 = 0, bz1 = 0;
+  let nx = 0, ny = 0, nz = 0, N = 0;
+  let solid = null, blk = null, sky = null;
+  let cellSelf = null;
+  let built = false;
+  const cellBx = function (cx) { return Math.floor((ox + cx * q) / g); };
+  const cellBy = function (cy) { return Math.floor((oy + cy * q) / g); };
+  const cellBz = function (cz) { return Math.floor((oz + cz * q) / g); };
+  const idxOf = function (bx, by, bz) { return (bx - bx0) + nx * ((bz - bz0) + nz * (by - by0)); };
+  const inBounds = function (bx, by, bz) {
+    return bx >= bx0 && bx <= bx1 && by >= by0 && by <= by1 && bz >= bz0 && bz <= bz1;
   };
-  const solid = new Uint8Array(N), blk = new Uint8Array(N), sky = new Uint8Array(N);
-  occ.forEach(function (k) {
-    const p = k.split(',');
-    const bx = Math.floor(+p[0] / g), by = Math.floor(+p[1] / g), bz = Math.floor(+p[2] / g);
-    if (bx < bx0 || bx > bx1 || by < by0 || by > by1 || bz < bz0 || bz > bz1) return;
-    solid[ci(bx, by, bz)] = 1;
-  });
-  // 逐盒判定：带结构 light 的子组用 lightLevel，其余按发光方块体积占比
-  const cellEmit = new Map();
-  const cellSelf = new Map();
-  const cellCnt = new Map();
-  const cellMaxE = new Map();
-  occ.forEach(function (k) {
-    const m = mat.get(k);
-    const p = k.split(',');
-    const c = ci(Math.floor(+p[0] / g), Math.floor(+p[1] / g), Math.floor(+p[2] / g));
-    if (m.lv > 0) {
-      if ((cellEmit.get(c) || 0) < m.lv) cellEmit.set(c, m.lv);
-    } else if (m.e > 0) {
-      cellCnt.set(c, (cellCnt.get(c) || 0) + 1);
-      if ((cellMaxE.get(c) || 0) < m.e) cellMaxE.set(c, m.e);
+  function ensureLight() {
+    if (built) return;
+    built = true;
+    bx0 = Math.floor(it.x0 / g) - 16; bx1 = Math.floor(it.x1 / g) + 16;
+    by0 = Math.floor(it.y0 / g) - 16; by1 = Math.floor(it.y1 / g) + 16;
+    bz0 = Math.floor(it.z0 / g) - 16; bz1 = Math.floor(it.z1 / g) + 16;
+    nx = bx1 - bx0 + 1; ny = by1 - by0 + 1; nz = bz1 - bz0 + 1;
+    N = nx * ny * nz;
+    solid = new Uint8Array(N); blk = new Uint8Array(N); sky = new Uint8Array(N);
+    const cellEmit = new Map(), cellCnt = new Map(), cellMaxE = new Map();
+    cellSelf = new Map();
+    const q3 = q * q * q;
+    const voxN = g * g * g;
+    occ.forEach(function (k) {
+      const p = k.split(',');
+      const cx = +p[0], cy = +p[1], cz = +p[2];
+      const bx = cellBx(cx), by = cellBy(cy), bz = cellBz(cz);
+      if (!inBounds(bx, by, bz)) return;
+      const c = idxOf(bx, by, bz);
+      solid[c] = 1;
+      const m = mat.get(k);
+      if (!m) return;
+      if (m.lv > 0) {
+        if ((cellEmit.get(c) || 0) < m.lv) cellEmit.set(c, m.lv);
+      } else if (m.e > 0) {
+        cellCnt.set(c, (cellCnt.get(c) || 0) + q3);
+        if ((cellMaxE.get(c) || 0) < m.e) cellMaxE.set(c, m.e);
+      }
+    });
+    cellCnt.forEach(function (cnt, c) {
+      const lv = Math.max(1, Math.ceil(cellMaxE.get(c) * Math.min(1, cnt / voxN)));
+      cellSelf.set(c, lv);
+      if ((cellEmit.get(c) || 0) < lv) cellEmit.set(c, lv);
+    });
+    const q2 = [];
+    cellEmit.forEach(function (lv, c) { if (blk[c] < lv) { blk[c] = lv; q2.push(c); } });
+    const dec = function (c) {
+      const bx = bx0 + (c % nx);
+      const t = (c - (bx - bx0)) / nx;
+      const bz = bz0 + (t % nz);
+      const by = by0 + ((t - (t % nz)) / nz);
+      return [bx, by, bz];
+    };
+    let head = 0;
+    while (head < q2.length) {
+      const c = q2[head++], lv = blk[c];
+      if (lv <= 1) continue;
+      const pos = dec(c);
+      for (let di = 0; di < 6; di++) {
+        const x2 = pos[0] + MC_DIRS[di].d[0], y2 = pos[1] + MC_DIRS[di].d[1], z2 = pos[2] + MC_DIRS[di].d[2];
+        if (!inBounds(x2, y2, z2)) continue;
+        const ni = idxOf(x2, y2, z2), nl = lv - 1;
+        if (blk[ni] < nl) { blk[ni] = nl; q2.push(ni); }
+      }
     }
-  });
-  cellCnt.forEach(function (cnt, c) {
-    const lv = Math.max(1, Math.ceil(cellMaxE.get(c) * cnt / voxN));
-    cellSelf.set(c, lv);
-    if ((cellEmit.get(c) || 0) < lv) cellEmit.set(c, lv);
-  });
-  const q = [];
-  cellEmit.forEach(function (lv, c) { if (blk[c] < lv) { blk[c] = lv; q.push(c); } });
-  let head = 0;
-  while (head < q.length) {
-    const c = q[head++], lv = blk[c];
-    if (lv <= 1) continue;
-    const pos = dec(c);
-    for (let di = 0; di < 6; di++) {
-      const x2 = pos[0] + MC_DIRS[di].d[0], y2 = pos[1] + MC_DIRS[di].d[1], z2 = pos[2] + MC_DIRS[di].d[2];
-      if (x2 < bx0 || x2 > bx1 || y2 < by0 || y2 > by1 || z2 < bz0 || z2 > bz1) continue;
-      const ni = ci(x2, y2, z2), nl = lv - 1;
-      if (blk[ni] < nl) { blk[ni] = nl; q.push(ni); }
+    const qs = [];
+    for (let bx = bx0; bx <= bx1; bx++) for (let bz = bz0; bz <= bz1; bz++) {
+      const c = idxOf(bx, by1, bz);
+      if (!solid[c]) { sky[c] = 15; qs.push(c); }
     }
-  }
-  const qs = [];
-  for (let bx = bx0; bx <= bx1; bx++) for (let bz = bz0; bz <= bz1; bz++) {
-    const c = ci(bx, by1, bz);
-    if (!solid[c]) { sky[c] = 15; qs.push(c); }
-  }
-  head = 0;
-  while (head < qs.length) {
-    const c = qs[head++], lv = sky[c];
-    const pos = dec(c);
-    for (let di = 0; di < 6; di++) {
-      const dd = MC_DIRS[di].d;
-      const x2 = pos[0] + dd[0], y2 = pos[1] + dd[1], z2 = pos[2] + dd[2];
-      if (x2 < bx0 || x2 > bx1 || y2 < by0 || y2 > by1 || z2 < bz0 || z2 > bz1) continue;
-      const ni = ci(x2, y2, z2);
-      if (solid[ni]) continue;
-      const nl = dd[1] === -1 ? lv : lv - 1;
-      if (nl > 0 && sky[ni] < nl) { sky[ni] = nl; qs.push(ni); }
+    head = 0;
+    while (head < qs.length) {
+      const c = qs[head++], lv = sky[c];
+      const pos = dec(c);
+      for (let di = 0; di < 6; di++) {
+        const dd = MC_DIRS[di].d;
+        const x2 = pos[0] + dd[0], y2 = pos[1] + dd[1], z2 = pos[2] + dd[2];
+        if (!inBounds(x2, y2, z2)) continue;
+        const ni = idxOf(x2, y2, z2);
+        if (solid[ni]) continue;
+        const nl = dd[1] === -1 ? lv : lv - 1;
+        if (nl > 0 && sky[ni] < nl) { sky[ni] = nl; qs.push(ni); }
+      }
     }
   }
   return {
-    g: g, occ: occ, mat: mat,
-    lightAt: function (bx, by, bz, night) {
-      if (bx < bx0 || bx > bx1 || by < by0 || by > by1 || bz < bz0 || bz > bz1) return 0;
-      const c = ci(bx, by, bz);
-      const s = night ? Math.min(sky[c], 4) : sky[c];
-      return Math.max(blk[c], s);
+    g: g, q: q, ox: ox, oy: oy, oz: oz, occ: occ, mat: mat,
+    ensureLight: ensureLight,
+    cellOfPoint: function (gx, gy, gz) {
+      return [Math.floor((gx - ox) / q), Math.floor((gy - oy) / q), Math.floor((gz - oz) / q)];
     },
-    blockAt: function (bx, by, bz) {
-      if (bx < bx0 || bx > bx1 || by < by0 || by > by1 || bz < bz0 || bz > bz1) return 0;
-      return blk[ci(bx, by, bz)];
+    blockAtCell: function (cx, cy, cz) {
+      ensureLight();
+      const bx = cellBx(cx), by = cellBy(cy), bz = cellBz(cz);
+      if (!inBounds(bx, by, bz)) return 0;
+      return blk[idxOf(bx, by, bz)];
     },
-    skyAt: function (bx, by, bz, night) {
-      if (bx < bx0 || bx > bx1 || by < by0 || by > by1 || bz < bz0 || bz > bz1) return 0;
-      const c = ci(bx, by, bz);
-      return night ? Math.min(sky[c], 4) : sky[c];
+    skyAtCell: function (cx, cy, cz, night) {
+      ensureLight();
+      const bx = cellBx(cx), by = cellBy(cy), bz = cellBz(cz);
+      if (!inBounds(bx, by, bz)) return 0;
+      const s = sky[idxOf(bx, by, bz)];
+      return night ? Math.min(s, 4) : s;
     },
-    emitSelfAt: function (bx, by, bz) {
-      if (bx < bx0 || bx > bx1 || by < by0 || by > by1 || bz < bz0 || bz > bz1) return 0;
-      return cellSelf.get(ci(bx, by, bz)) || 0;
+    emitSelfAtCell: function (cx, cy, cz) {
+      ensureLight();
+      const bx = cellBx(cx), by = cellBy(cy), bz = cellBz(cz);
+      if (!inBounds(bx, by, bz)) return 0;
+      return cellSelf.get(idxOf(bx, by, bz)) || 0;
     },
-    emitAt: function (bx, by, bz) {
-      if (bx < bx0 || bx > bx1 || by < by0 || by > by1 || bz < bz0 || bz > bz1) return 0;
-      return cellEmit.get(ci(bx, by, bz)) || 0;
+    blockAtPoint: function (gx, gy, gz) {
+      ensureLight();
+      const bx = Math.floor(gx / g), by = Math.floor(gy / g), bz = Math.floor(gz / g);
+      if (!inBounds(bx, by, bz)) return 0;
+      return blk[idxOf(bx, by, bz)];
+    },
+    skyAtPoint: function (gx, gy, gz, night) {
+      ensureLight();
+      const bx = Math.floor(gx / g), by = Math.floor(gy / g), bz = Math.floor(gz / g);
+      if (!inBounds(bx, by, bz)) return 0;
+      const s = sky[idxOf(bx, by, bz)];
+      return night ? Math.min(s, 4) : s;
     }
   };
 }
-
 /* ---------- three 场景 ---------- */
 let renderer, scene, camera, orthoCam, camMode = 'persp', group = null;
 let yaw = 0.7, pitch = 0.22, dist = 6, centerY = 1.5, defaultDist = 6;
@@ -719,7 +782,7 @@ let dirty = true, unitBoxGeo = null, viewSettled = false;
 let hemiLight = null, dirLight = null, dirLight2 = null, nightMode = false, nightLights = [], starField = null;
 const NIGHT_BG = 0x070b16;
 let blockMeshes = new Map(), blockEdges = new Map();
-let edgeSpecs = [], edgesBuilt = false;
+let edgeSpecs = [], edgesBuilt = false, edgeSkipped = false;
 let saveTimer = 0, resizeRAF = 0;
 const CMP_COLS = ['#4a90d9', '#e08a3c', '#4fb06a', '#b45fc0', '#d9c14a'];
 const CMP_COLS_N = [0x4a90d9, 0xe08a3c, 0x4fb06a, 0xb45fc0, 0xd9c14a];
@@ -769,7 +832,7 @@ function applyNight(on, noSave) {
 function initGL() {
   const canvas = document.getElementById('c');
   renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, preserveDrawingBuffer: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   if (THREE.sRGBEncoding !== undefined && renderer.outputEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
   scene = new THREE.Scene();
   scene.background = new THREE.Color(THEMES[curTheme].bg);
@@ -912,7 +975,8 @@ function pickAt(cx, cy) {
     const vx = Math.floor(it.x0 + (px - it.baseX) * g);
     const vy = Math.floor(it.y0 + py * g);
     const vz = Math.floor(it.z0 + (pz - it.baseZ) * g);
-    const m = it.LG.mat.get(vx + ',' + vy + ',' + vz);
+    const cp = it.LG.cellOfPoint(vx, vy, vz);
+    const m = it.LG.mat.get(cp[0] + ',' + cp[1] + ',' + cp[2]);
     if (!m) continue;
     const bb = m.box;
     return { blk: m.blk, col: m.col, gx: bb ? [bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1] : [vx, vy, vz, vx + 1, vy + 1, vz + 1], gr: g };
@@ -974,6 +1038,8 @@ function clearGroup() {
   blockEdges = new Map();
   edgeSpecs = [];
   edgesBuilt = false;
+  edgeSkipped = false;
+  edgeForceBuild = false;
   if (!group) return;
   scene.remove(group);
   group.traverse(function (o) {
@@ -992,11 +1058,53 @@ function clearGroup() {
   });
   group = null;
 }
-function buildEdges() {
+const EDGE_MAX_BOXES = 2000;
+let edgeForceBuild = false;
+function forceEdges() { edgeSkipped = false; edgesBuilt = false; edgeForceBuild = true; }
+function pushBoxEdges(ep, wx0, wy0, wz0, wx1, wy1, wz1) {
+  ep.push(
+    wx0, wy0, wz0, wx1, wy0, wz0, wx1, wy0, wz0, wx1, wy0, wz1, wx1, wy0, wz1, wx0, wy0, wz1, wx0, wy0, wz1, wx0, wy0, wz0,
+    wx0, wy1, wz0, wx1, wy1, wz0, wx1, wy1, wz0, wx1, wy1, wz1, wx1, wy1, wz1, wx0, wy1, wz1, wx0, wy1, wz1, wx0, wy1, wz0,
+    wx0, wy0, wz0, wx0, wy1, wz0, wx1, wy0, wz0, wx1, wy1, wz0, wx1, wy0, wz1, wx1, wy1, wz1, wx0, wy0, wz1, wx0, wy1, wz1
+  );
+}
+function buildEdgeSpecsFromInfos() {
+  const map = new Map();
+  for (let mi = 0; mi < lastInfos.length; mi++) {
+    const it = lastInfos[mi];
+    const u = 1 / it.g;
+    for (const b of it.st.boxes) {
+      const wx0 = (b.x0 - it.x0) * u + it.baseX, wx1 = (b.x1 - it.x0) * u + it.baseX;
+      const wy0 = (b.y0 - it.y0) * u, wy1 = (b.y1 - it.y0) * u;
+      const wz0 = (b.z0 - it.z0) * u + it.baseZ, wz1 = (b.z1 - it.z0) * u + it.baseZ;
+      let ep = map.get(b.b);
+      if (!ep) { ep = []; map.set(b.b, ep); }
+      pushBoxEdges(ep, wx0, wy0, wz0, wx1, wy1, wz1);
+    }
+  }
+  const out = [];
+  map.forEach(function (ep, blk) { if (ep.length) out.push({ blk: blk, ep: ep }); });
+  return out;
+}
+function buildEdges(force) {
   edgesBuilt = true;
   if (!group) { edgeSpecs = []; return; }
-  for (let i = 0; i < edgeSpecs.length; i++) {
-    const d = edgeSpecs[i];
+  let specs = edgeSpecs;
+  if (!specs.length && lastInfos.length) {
+    let nb = 0;
+    for (let i = 0; i < lastInfos.length; i++) nb += lastInfos[i].st.boxes.length;
+    if (nb > EDGE_MAX_BOXES && !force) {
+      edgeSkipped = true;
+      showEdges = false;
+      const cb = document.getElementById('edges');
+      if (cb) cb.checked = false;
+      try { saveView(); } catch (e) {}
+      return;
+    }
+    specs = buildEdgeSpecsFromInfos();
+  }
+  for (let i = 0; i < specs.length; i++) {
+    const d = specs[i];
     const eg = new THREE.BufferGeometry();
     eg.setAttribute('position', new THREE.Float32BufferAttribute(d.ep, 3));
     const lines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x7fb4ff, transparent: true, opacity: 0.28, depthWrite: false }));
@@ -1008,7 +1116,8 @@ function buildEdges() {
   edgeSpecs = [];
 }
 function applyVisibility() {
-  if (showEdges && !edgesBuilt) buildEdges();
+  if (showEdges && !edgesBuilt) { buildEdges(edgeForceBuild); edgeForceBuild = false; }
+  else edgeForceBuild = false;
   blockMeshes.forEach(function (arr, blk) {
     const on = !hiddenBlocks.has(blk);
     for (let i = 0; i < arr.length; i++) arr[i].visible = on;
@@ -1169,65 +1278,68 @@ function buildSceneFromParsed(parsed, refit) {
   scene.add(group);
   lastInfos = infos;
   const acc = new Map();
+  let totalBoxesScene = 0;
+  for (let mi = 0; mi < infos.length; mi++) totalBoxesScene += infos[mi].st.boxes.length;
+  const collectEdges = showEdges && totalBoxesScene <= EDGE_MAX_BOXES;
   const epMap = new Map();
   let cursor = -allW / 2;
   for (let mi = 0; mi < infos.length; mi++) {
     const it = infos[mi];
     const baseX = cursor; it.baseX = baseX; cursor += it.w + gap;
     const u = 1 / it.g, baseZ = -it.d / 2; it.baseZ = baseZ;
-    for (const b of it.st.boxes) {
-      const wx0 = (b.x0 - it.x0) * u + baseX, wx1 = (b.x1 - it.x0) * u + baseX;
-      const wy0 = (b.y0 - it.y0) * u, wy1 = (b.y1 - it.y0) * u;
-      const wz0 = (b.z0 - it.z0) * u + baseZ, wz1 = (b.z1 - it.z0) * u + baseZ;
-      let ep = epMap.get(b.b);
-      if (!ep) { ep = []; epMap.set(b.b, ep); }
-      ep.push(
-        wx0, wy0, wz0, wx1, wy0, wz0, wx1, wy0, wz0, wx1, wy0, wz1, wx1, wy0, wz1, wx0, wy0, wz1, wx0, wy0, wz1, wx0, wy0, wz0,
-        wx0, wy1, wz0, wx1, wy1, wz0, wx1, wy1, wz0, wx1, wy1, wz1, wx1, wy1, wz1, wx0, wy1, wz1, wx0, wy1, wz1, wx0, wy1, wz0,
-        wx0, wy0, wz0, wx0, wy1, wz0, wx1, wy0, wz0, wx1, wy1, wz0, wx1, wy0, wz1, wx1, wy1, wz1, wx0, wy0, wz1, wx0, wy1, wz1
-      );
+    if (collectEdges) {
+      for (const b of it.st.boxes) {
+        const wx0 = (b.x0 - it.x0) * u + baseX, wx1 = (b.x1 - it.x0) * u + baseX;
+        const wy0 = (b.y0 - it.y0) * u, wy1 = (b.y1 - it.y0) * u;
+        const wz0 = (b.z0 - it.z0) * u + baseZ, wz1 = (b.z1 - it.z0) * u + baseZ;
+        let ep = epMap.get(b.b);
+        if (!ep) { ep = []; epMap.set(b.b, ep); }
+        pushBoxEdges(ep, wx0, wy0, wz0, wx1, wy1, wz1);
+      }
     }
     const g = it.g;
     const LG = mcLightGrid(it);
     it.LG = LG;
+    const q = LG.q, ox = LG.ox, oy = LG.oy, oz = LG.oz;
+    if (nightMode) LG.ensureLight();
     LG.occ.forEach(function (k) {
       const p = k.split(',');
-      const x = +p[0], y = +p[1], z = +p[2];
+      const cx = +p[0], cy = +p[1], cz = +p[2];
       const m = LG.mat.get(k);
       const key = m.blk + '|' + m.col;
       let a = acc.get(key);
       if (!a) { a = { blk: m.blk, col: m.col, pos: [], uv: [], colr: [], idx: [] }; acc.set(key, a); }
-      const ownE = LG.emitSelfAt(Math.floor(x / g), Math.floor(y / g), Math.floor(z / g));
+      const ownE = nightMode ? LG.emitSelfAtCell(cx, cy, cz) : 0;
       for (let di = 0; di < 6; di++) {
         const dd = MC_DIRS[di].d;
-        const nx = x + dd[0], ny = y + dd[1], nz = z + dd[2];
+        const nx = cx + dd[0], ny = cy + dd[1], nz = cz + dd[2];
         if (LG.occ.has(nx + ',' + ny + ',' + nz)) continue;
         const sh = MC_DIRS[di].shade;
         let cr, cg, cb2;
         if (!nightMode) { cr = 1; cg = 1; cb2 = 1; }
         else {
-          const cx2 = Math.floor(nx / g), cy2 = Math.floor(ny / g), cz2 = Math.floor(nz / g);
-          let bLv = LG.blockAt(cx2, cy2, cz2);
+          let bLv = LG.blockAtCell(nx, ny, nz);
           if (ownE > bLv) bLv = ownE;
-          const sLv = LG.skyAt(cx2, cy2, cz2, true);
+          const sLv = LG.skyAtCell(nx, ny, nz, true);
           const bk = mcLightCurve(bLv), sk = mcLightCurve(sLv);
           if (bk >= sk) { cr = bk; cg = bk * 0.90; cb2 = bk * 0.76; }
           else { cr = sk * 0.66; cg = sk * 0.76; cb2 = sk * 0.95; }
         }
         const cR = mcOut(cr * sh), cG = mcOut(cg * sh), cB = mcOut(cb2 * sh);
         let c4;
-        if (dd[0] === 1) c4 = [[x + 1, y, z], [x + 1, y, z + 1], [x + 1, y + 1, z + 1], [x + 1, y + 1, z]];
-        else if (dd[0] === -1) c4 = [[x, y, z], [x, y + 1, z], [x, y + 1, z + 1], [x, y, z + 1]];
-        else if (dd[1] === 1) c4 = [[x, y + 1, z], [x, y + 1, z + 1], [x + 1, y + 1, z + 1], [x + 1, y + 1, z]];
-        else if (dd[1] === -1) c4 = [[x, y, z], [x + 1, y, z], [x + 1, y, z + 1], [x, y, z + 1]];
-        else if (dd[2] === 1) c4 = [[x, y, z + 1], [x + 1, y, z + 1], [x + 1, y + 1, z + 1], [x, y + 1, z + 1]];
-        else c4 = [[x, y, z], [x, y + 1, z], [x + 1, y + 1, z], [x + 1, y, z]];
+        if (dd[0] === 1) c4 = [[cx + 1, cy, cz], [cx + 1, cy, cz + 1], [cx + 1, cy + 1, cz + 1], [cx + 1, cy + 1, cz]];
+        else if (dd[0] === -1) c4 = [[cx, cy, cz], [cx, cy + 1, cz], [cx, cy + 1, cz + 1], [cx, cy, cz + 1]];
+        else if (dd[1] === 1) c4 = [[cx, cy + 1, cz], [cx, cy + 1, cz + 1], [cx + 1, cy + 1, cz + 1], [cx + 1, cy + 1, cz]];
+        else if (dd[1] === -1) c4 = [[cx, cy, cz], [cx + 1, cy, cz], [cx + 1, cy, cz + 1], [cx, cy, cz + 1]];
+        else if (dd[2] === 1) c4 = [[cx, cy, cz + 1], [cx + 1, cy, cz + 1], [cx + 1, cy + 1, cz + 1], [cx, cy + 1, cz + 1]];
+        else c4 = [[cx, cy, cz], [cx, cy + 1, cz], [cx + 1, cy + 1, cz], [cx + 1, cy, cz]];
         const base = a.pos.length / 3;
         for (let c = 0; c < 4; c++) {
           const gx = c4[c][0], gy = c4[c][1], gz = c4[c][2];
-          a.pos.push((gx - it.x0) * u + baseX, (gy - it.y0) * u, (gz - it.z0) * u + baseZ);
-          const uc = dd[0] !== 0 ? gz : gx;
-          const vc = dd[1] !== 0 ? gz : gy;
+          const gxv = ox + gx * q, gyv = oy + gy * q, gzv = oz + gz * q;
+          a.pos.push((gxv - it.x0) * u + baseX, (gyv - it.y0) * u, (gzv - it.z0) * u + baseZ);
+          const uc = dd[0] !== 0 ? gzv : gxv;
+          const vc = dd[1] !== 0 ? gzv : gyv;
           a.uv.push(modGrid(uc, g), 1 - modGrid(vc, g));
           a.colr.push(cR, cG, cB);
         }
@@ -1243,8 +1355,9 @@ function buildSceneFromParsed(parsed, refit) {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(a.colr, 3));
     geo.setIndex(a.idx);
     const mat = makeMat(a.blk, a.col);
+    geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = true;
     if (mat.transparent) mesh.renderOrder = 6;
     mesh.userData = { blk: a.blk, pick: true };
     group.add(mesh);
@@ -1296,12 +1409,12 @@ function buildSceneFromParsed(parsed, refit) {
         const it = infos[mi];
         if (!it.LG) continue;
         const g = it.g;
-        const bx = Math.floor(((wx - it.baseX) * g + it.x0) / g);
-        const bz = Math.floor(((wz - it.baseZ) * g + it.z0) / g);
-        const by = Math.floor(((-0.02) * g + it.y0) / g);
-        const b2 = it.LG.blockAt(bx, by, bz);
+        const gx = (wx - it.baseX) * g + it.x0;
+        const gy = (-0.02) * g + it.y0;
+        const gz = (wz - it.baseZ) * g + it.z0;
+        const b2 = it.LG.blockAtPoint(gx, gy, gz);
         if (b2 > bLv) bLv = b2;
-        const s2 = it.LG.skyAt(bx, by, bz, true);
+        const s2 = it.LG.skyAtPoint(gx, gy, gz, true);
         if (s2 > sLv) sLv = s2;
       }
       const bk = mcLightCurve(bLv), sk = mcLightCurve(sLv);
@@ -1342,7 +1455,11 @@ function buildSceneFromParsed(parsed, refit) {
   const names = parsed.map(function (p) { return p.name; }).join(' + ');
   const nBoxes = parsed.reduce(function (n, p) { return n + p.st.boxes.length; }, 0);
   const g0 = (parsed[0] && parsed[0].st && parsed[0].st.grid) || 16;
-  setInfo(names + ' · ' + totalW.toFixed(1) + '×' + totalH.toFixed(2) + '×' + totalD.toFixed(2) + ' 格 · 盒子 ' + nBoxes + ' · 显示 ' + acc.size + ' 材质组 · grid ' + g0 + '（1格 = ' + g0 + '单位）');
+  let qMin = g0;
+  for (let mi = 0; mi < infos.length; mi++) if (infos[mi].LG && infos[mi].LG.q < qMin) qMin = infos[mi].LG.q;
+  const qNote = qMin < g0 ? ' · 量化 ' + qMin + ' 单位/格' : '';
+  const edgeNote = edgeSkipped ? ' · 边线已跳过（盒子 ' + nBoxes + ' > ' + EDGE_MAX_BOXES + '，按 E 可强制生成）' : '';
+  setInfo(names + ' · ' + totalW.toFixed(1) + '×' + totalH.toFixed(2) + '×' + totalD.toFixed(2) + ' 格 · 盒子 ' + nBoxes + ' · 显示 ' + acc.size + ' 材质组 · grid ' + g0 + '（1格 = ' + g0 + '单位）' + qNote + edgeNote);
   markDirty();
 }
 
@@ -2917,6 +3034,7 @@ const nightBtn = document.getElementById('night');
 if (nightBtn) nightBtn.addEventListener('click', function () { applyNight(!nightMode); });
 document.getElementById('edges').addEventListener('change', function (e) {
   showEdges = !!e.target.checked;
+  if (showEdges) forceEdges();
   saveView();
   applyVisibility();
   markDirty();
@@ -2969,6 +3087,7 @@ document.addEventListener('keydown', function (e) {
   if (e.key === 'n' || e.key === 'N') { applyNight(!nightMode); return; }
   if (e.key === 'e' || e.key === 'E') {
     showEdges = !showEdges;
+    if (showEdges) forceEdges();
     const cb = document.getElementById('edges');
     if (cb) cb.checked = showEdges;
     saveView();
