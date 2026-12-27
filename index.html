@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>LittleTiles 蓝图预览 v20261227_0433</title>
+<title>LittleTiles 蓝图预览 v20261227_0545</title>
 <style>
 :root{--bg:#0b0e16;--fg:#dfe5f0;--panel:rgba(14,18,28,.92);--ctrl:#1b2233;--bd:#2c3750;--info:#8e9ab3;--hint:#5f6b82}
 html.light{--bg:#f5f7fb;--fg:#1b2333;--panel:rgba(255,255,255,.94);--ctrl:#e9eef7;--bd:#c4cddc;--info:#5b6678;--hint:#8d97a8}
@@ -110,7 +110,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
   <input id="search" type="search" placeholder="搜索 / #盒子数 / &gt;尺寸">
   <select id="sortSel" title="排序"><option value="def">默认排序</option><option value="name">按名称</option><option value="boxes">盒子数↓</option><option value="size">尺寸↓</option></select>
   <span id="cnt"></span>
-  <span id="ver">LT-Viewer v20261227_0433</span>
+  <span id="ver">LT-Viewer v20261227_0545</span>
 
   <button id="moreBtn">更多 ▾</button>
   <div id="more">
@@ -1272,7 +1272,10 @@ function buildSceneFromParsed(parsed, refit) {
     }
   }
   if (nightMode) {
-    const FN = 16;
+    const PAD = 16;
+    const szMax = Math.max(allW, maxD);
+    const FN = szMax >= 16 ? Math.ceil(allW) + PAD : 16;
+    const FD = szMax >= 16 ? Math.ceil(maxD) + PAD : 16;
     const baseHex = (typeof MC_BLOCK_COLORS !== 'undefined' && MC_BLOCK_COLORS.white_concrete !== undefined) ? MC_BLOCK_COLORS.white_concrete : 0xcfd5d6;
     const bR = mcOut(((baseHex >> 16) & 255) / 255), bG = mcOut(((baseHex >> 8) & 255) / 255), bB = mcOut((baseHex & 255) / 255);
     const QUADS = [
@@ -1285,8 +1288,8 @@ function buildSceneFromParsed(parsed, refit) {
     ];
     const yTop = -0.02, yBot = -1.02;
     const fpos = [], fcol = [], fidx = [];
-    for (let ix = 0; ix < FN; ix++) for (let iz = 0; iz < FN; iz++) {
-      const x0w = ix - FN / 2, z0w = iz - FN / 2;
+    for (let ix = 0; ix < FN; ix++) for (let iz = 0; iz < FD; iz++) {
+      const x0w = ix - FN / 2, z0w = iz - FD / 2;
       const wx = x0w + 0.5, wz = z0w + 0.5;
       let bLv = 0, sLv = 0;
       for (let mi = 0; mi < infos.length; mi++) {
@@ -2719,8 +2722,8 @@ function buildGrid(sx, sz) {
   }
   if (!group) return;
   const th = THEMES[curTheme];
-  let gs = Math.ceil(Math.max(sx, sz) + 2);
-  if (nightMode && gs < 16) gs = 16;
+  const msz = Math.max(sx, sz);
+  let gs = nightMode ? (msz >= 16 ? Math.ceil(msz) + 16 : 16) : Math.ceil(msz + 2);
   gridHelper = new THREE.GridHelper(gs, gs, th.grid1, th.grid2);
   gridHelper.position.y = -0.002;
   gridHelper.renderOrder = 0;
